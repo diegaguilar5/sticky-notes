@@ -2,7 +2,8 @@ const id = new URLSearchParams(location.search).get('id');
 const list = document.getElementById('list');
 const countEl = document.getElementById('count');
 const clearBtn = document.getElementById('clear');
-let lines = [{ t: '' }]; // [{t: string, c?: boolean}]  c definido => es checkbox
+let lines = [{ t: '' }]; // [{t: string, c?: boolean, p?: 1|2|3}]  c definido => es checkbox, p = prioridad
+const PRIORITY_LABELS = ['Sin prioridad', 'Baja', 'Media', 'Alta'];
 
 const hasCheck = (l) => typeof l.c === 'boolean';
 const persist = () => window.api.saveLines(id, lines);
@@ -12,6 +13,29 @@ function render(focusIdx, caret = 0) {
   lines.forEach((l, i) => list.append(makeRow(l, i)));
   if (focusIdx != null) focusRow(focusIdx, caret);
   updateCount();
+}
+
+// Ordena las pendientes por prioridad (alta primero), estable: a igual prioridad
+// se respeta el orden actual. Las líneas que no son pendientes no se mueven.
+function sortByPriority() {
+  const slots = [];
+  lines.forEach((l, i) => {
+    if (hasCheck(l) && !l.c) slots.push(i);
+  });
+  const sorted = slots
+    .map((i) => lines[i])
+    .map((l, k) => [l, k])
+    .sort((a, b) => (b[0].p || 0) - (a[0].p || 0) || a[1] - b[1])
+    .map(([l]) => l);
+  slots.forEach((i, k) => (lines[i] = sorted[k]));
+}
+
+function setPriority(l, p, caret) {
+  l.p = Math.max(0, Math.min(3, p));
+  if (!l.p) delete l.p;
+  sortByPriority();
+  render(caret != null ? lines.indexOf(l) : null, caret);
+  persist();
 }
 
 // Marcar => la tarea baja al final. Desmarcar => sube justo encima de las hechas.
@@ -25,6 +49,7 @@ function setChecked(l, value, caret) {
     const firstDone = lines.findIndex((x) => x.c === true);
     if (firstDone < 0) lines.push(l);
     else lines.splice(firstDone, 0, l);
+    sortByPriority();
   }
   render(wasFocused ? lines.indexOf(l) : null, caret);
   persist();
@@ -70,6 +95,16 @@ function makeRow(l, i) {
     cb.checked = l.c;
     cb.addEventListener('change', () => setChecked(l, cb.checked));
     row.append(cb);
+    if (!l.c) {
+      const pb = document.createElement('button');
+      pb.className = 'prio p' + (l.p || 0);
+      pb.textContent = l.p ? '!'.repeat(l.p) : '!';
+      pb.title = `Prioridad: ${PRIORITY_LABELS[l.p || 0]} (clic para cambiar, ⌘↑ / ⌘↓)`;
+      pb.tabIndex = -1;
+      pb.addEventListener('mousedown', (e) => e.preventDefault());
+      pb.addEventListener('click', () => setPriority(l, ((l.p || 0) + 1) % 4));
+      row.append(pb);
+    }
   }
 
   const t = document.createElement('div');
@@ -156,6 +191,13 @@ function onKey(e, i, el) {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && hasCheck(l)) {
     e.preventDefault();
     setChecked(l, !l.c, caretOffset());
+    return;
+  }
+
+  // ⌘↑ / ⌘↓: sube / baja la prioridad de la tarea
+  if ((e.metaKey || e.ctrlKey) && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && hasCheck(l) && !l.c) {
+    e.preventDefault();
+    setPriority(l, (l.p || 0) + (e.key === 'ArrowUp' ? 1 : -1), caretOffset());
     return;
   }
 
